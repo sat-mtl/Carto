@@ -36,7 +36,8 @@ func output_blobs(blobs):
 		%OSCOutput.osc_messages[blob_prefix+"/centroid"]=[blob.centroid.x, blob.centroid.y, blob.centroid.z]
 		%OSCOutput.osc_messages[blob_prefix+"/velocity"]=[blob.velocity.x, blob.velocity.y, blob.velocity.z]
 		var a := AABB()
-		%OSCOutput.osc_messages[blob_prefix+"/bounding_box_origin"]=a.position
+		%OSCOutput.osc_messages[blob_prefix+"/bounding_box_origin"]=[blob.bounding_box.position.x, blob.bounding_box.position.y, blob.bounding_box.position.z]
+		%OSCOutput.osc_messages[blob_prefix+"/bounding_box_size"]=[blob.bounding_box.size.x, blob.bounding_box.size.y, blob.bounding_box.size.z]
 		output_ids.append(blob.blob_id)
 		var last_output_idx = last_output_ids.find(blob.blob_id)
 		if last_output_idx != -1:
