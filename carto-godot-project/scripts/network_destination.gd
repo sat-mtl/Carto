@@ -38,7 +38,6 @@ var is_removed: int:
 func push_frame(frame: PackedByteArray):
 	# don't infinitely accumulate stale frames to avoid out of memory errors.
 	if queue_size() >= 1:
-		#print("no place in queue")
 		return
 	frame_queue_mutex.lock()
 	frame_queue.push_back(frame)
@@ -71,6 +70,10 @@ func put_data_non_blocking(point_frame:PackedByteArray, timeout_ms:int) -> bool:
 			sent += result[1]
 	return true
 
+var not_responding_counter := 0
+var backoff_counter := 0
+var backoff_level := 10
+
 func send(combined_point_cloud:PackedByteArray):
 	if is_removed:
 		return
@@ -91,7 +94,17 @@ func send(combined_point_cloud:PackedByteArray):
 	point_cloud_frame.resize(4)
 	point_cloud_frame.encode_u32(0, len(combined_point_cloud))
 	point_cloud_frame.append_array(combined_point_cloud)
-	var success = put_data_non_blocking(point_cloud_frame, 120)
+	# 100 ms is generous maybe ...
+	var success := false
+	if not_responding_counter < 10 or backoff_counter % backoff_level == 0: 
+		success = put_data_non_blocking(point_cloud_frame, 50)
+		 
+	if not success:
+		not_responding_counter += 1
+		backoff_counter += 1
+	else:
+		not_responding_counter = 0
+		backoff_counter = 0
 	tcp_sender_mutex.unlock()
 
 var output_port: int = 9898:
@@ -145,14 +158,14 @@ func _ready() -> void:
 	start_thread()
 
 func _process(_delta):
-	tcp_sender_mutex.lock()
+	#tcp_sender_mutex.lock()
 	if tcp_sender.get_status() == tcp_sender.STATUS_NONE or tcp_sender.get_status() == tcp_sender.STATUS_ERROR:
 		%StatusLed.color = Color(1,0,0)
 	elif tcp_sender.get_status() == tcp_sender.STATUS_CONNECTING:
 		%StatusLed.color = Color(1,1,0)
 	elif tcp_sender.get_status() == tcp_sender.STATUS_CONNECTED:
 		%StatusLed.color = Color(0,1,0)
-	tcp_sender_mutex.unlock()
+	#tcp_sender_mutex.unlock()
 
 func _on_port_spinbox_value_changed(value: float) -> void:
 	# minimum and maximum ports are handled in the spinbox's properties
