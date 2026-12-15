@@ -73,6 +73,7 @@ func put_data_non_blocking(point_frame:PackedByteArray, timeout_ms:int) -> bool:
 var not_responding_counter := 0
 var backoff_counter := 0
 var backoff_level := 10
+var send_timeout_ms := 50
 
 func send(combined_point_cloud:PackedByteArray):
 	if is_removed:
@@ -97,8 +98,9 @@ func send(combined_point_cloud:PackedByteArray):
 	# 100 ms is generous maybe ...
 	var success := false
 	if not_responding_counter < 10 or backoff_counter % backoff_level == 0: 
-		success = put_data_non_blocking(point_cloud_frame, 50)
-		 
+		success = put_data_non_blocking(point_cloud_frame, send_timeout_ms)
+	else:
+		OS.delay_msec(send_timeout_ms)
 	if not success:
 		not_responding_counter += 1
 		backoff_counter += 1
