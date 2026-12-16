@@ -1,8 +1,8 @@
 extends MarginContainer
 
-const SEND_TIMEOUT_MS := 2000
-const RECONNECT_INTERVAL_MS := 500
-const SEND_CHUNK_SIZE := 262144
+const send_timeout_ms := 2000
+const reconnect_interval_ms := 500
+const send_chunk_size := 262144
 
 var is_active = false:
 	set(val):
@@ -15,7 +15,8 @@ var tcp_sender: StreamPeerTCP = StreamPeerTCP.new()
 var needs_reconnection = true
 var send_thread : Thread
 var tcp_status: int = StreamPeerTCP.STATUS_NONE
-var last_connection_attempt := -RECONNECT_INTERVAL_MS
+# number of ms elapsed since the last connection attempt
+var last_connection_attempt := 0
 var sender_semaphore := Semaphore.new()
 var frame_queue := []
 var frame_queue_mutex := Mutex.new()
@@ -70,7 +71,7 @@ func put_data_non_blocking(point_frame:PackedByteArray, timeout_ms:int) -> bool:
 	while sent < to_send:
 		if exit_requested() or Time.get_ticks_msec() - start_send > timeout_ms:
 			return false
-		var chunk := point_frame.slice(sent, mini(sent + SEND_CHUNK_SIZE, to_send))
+		var chunk := point_frame.slice(sent, mini(sent + send_chunk_size, to_send))
 		var result := tcp_sender.put_partial_data(chunk)
 		if result[0] != Error.OK:
 			return false
@@ -80,12 +81,14 @@ func put_data_non_blocking(point_frame:PackedByteArray, timeout_ms:int) -> bool:
 			OS.delay_usec(500)
 	return true
 
+# the behaviour of this is to try to reconnect every 500ms if the connection
+# is not active anymore or if an explicit need for reconnection if flagged.
 func update_connection() -> bool:
 	# this poll seems important to keep the connection up and running
 	tcp_sender.poll()
 	var status := tcp_sender.get_status()
 	var is_down := status == StreamPeerTCP.STATUS_NONE or status == StreamPeerTCP.STATUS_ERROR
-	var can_retry := Time.get_ticks_msec() - last_connection_attempt >= RECONNECT_INTERVAL_MS
+	var can_retry := Time.get_ticks_msec() - last_connection_attempt >= reconnect_interval_ms
 	if needs_reconnection or (is_down and can_retry):
 		needs_reconnection = false
 		last_connection_attempt = Time.get_ticks_msec()
@@ -105,7 +108,9 @@ func send(combined_point_cloud:PackedByteArray):
 	point_cloud_frame.resize(4)
 	point_cloud_frame.encode_u32(0, len(combined_point_cloud))
 	point_cloud_frame.append_array(combined_point_cloud)
-	if not put_data_non_blocking(point_cloud_frame, SEND_TIMEOUT_MS):
+	if not put_data_non_blocking(point_cloud_frame, send_timeout_ms):
+		# disconnect on timeout, it resets the message framing so that
+		# receivers are not still stuck in the middle of receiving a frame.
 		tcp_sender.disconnect_from_host()
 		tcp_status = StreamPeerTCP.STATUS_NONE
 
