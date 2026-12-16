@@ -17,7 +17,7 @@ var current_frame := 0
 var rd := ComputeShaderUtils.rendering_device
 
 func poll_for_frame(delta: float) -> void:
-	if not is_active or max_points == 0:
+	if not is_active or max_points == 0 or len(point_frames) == 0:
 		return
 	time_since_last_send += delta
 	if time_since_last_send >= play_period:
@@ -46,6 +46,14 @@ func make_process_file_func(frames_files_string):
 		var frame = read_ply_file(frames_files_string[idx])
 		if frame:
 			point_frames[idx] = frame
+
+func finalize_read_folder(mx_pts:int):
+	if buffer.is_valid():
+		rd.free_rid(buffer)
+	# 3 floats of 4 bytes per point
+	if mx_pts > 0:
+		buffer = rd.storage_buffer_create(mx_pts*3*4)
+	max_points = mx_pts
 
 func read_folder(path:String, file_name_prefix:String) -> bool:
 	# short circuit this long operation if its the same as before.
@@ -94,12 +102,7 @@ func read_folder(path:String, file_name_prefix:String) -> bool:
 		# fill empty slots in vector buffer so that all the frame are the same size
 		for i in range(size_diff):
 			frame[old_frame_size + i] = Vector3.ONE*-666.0
-
-	if buffer.is_valid():
-		rd.free_rid(buffer)
-	# 3 floats of 4 bytes per point
-	buffer = rd.storage_buffer_create(mx_pts*3*4)
-	max_points = mx_pts
+	call_deferred("finalize_read_folder", mx_pts)
 	return true
 
 func read_ply_file(path):

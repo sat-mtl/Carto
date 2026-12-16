@@ -43,6 +43,11 @@ func empty_stack():
 var undo_redo_count = 0
 
 func _input(event: InputEvent) -> void:
+	# prevents line items from calling their own undo managers which
+	# conflicts with the way we are managing undo-redos
+	if event.is_action_pressed("redo") or event.is_action_pressed("undo"):
+		get_viewport().set_input_as_handled()
+
 	if _disabled and (event.is_action_pressed("redo") or event.is_action_pressed("undo")):
 		notify_disabled()
 		return
