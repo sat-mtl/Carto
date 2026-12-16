@@ -251,7 +251,6 @@ func select_orbbec_fps(fps: String):
 func select_orbbec_resolution(resolution: String):
 	var idx = find_index_of_item(resolution, %OrbbecResolutionOptionButton)
 	if idx == -1:
-		print(resolution, " not found")
 		ToastManager.show_toast(camera.camera_name + " : " + resolution + " not found", "warning")
 	else:
 		%OrbbecResolutionOptionButton.select(idx)
@@ -261,7 +260,8 @@ func select_device_type(device_type):
 	var device_str :String = camera.enum_to_device_str(device_type)
 	var idx = find_index_of_item(device_str, %DeviceOptionButton)
 	if idx == -1:
-		print(device_str, " not found")
+		ToastManager.show_toast(device_str + "not found", "warning")
+
 	else:
 		%DeviceOptionButton.select(idx)
 		current_device_type_idx = idx
@@ -446,6 +446,7 @@ func _process(_delta):
 	# the point cloud aware of the calibration options but I don't want to
 	# do that.
 	set_centroid_toggle(camera.centroid_toggled)
+
 
 # all the functions touching the camera's transform are implicitly
 # undo-redo-able because the point cloud itself manages changes to its transform
@@ -673,7 +674,6 @@ func _on_solo_button_toggled(toggled_on: bool) -> void:
 	)
 
 func _on_ply_folder_select_dialog_dir_selected(dir: String) -> void:
-	%PLYFolderLineEdit.text = dir
 	_on_ply_folder_line_edit_text_submitted(dir)
 
 func set_ply_framerate(val):
@@ -697,6 +697,8 @@ func set_ply_folder(folder):
 
 func _on_ply_folder_line_edit_text_submitted(folder: String) -> void:
 	var old_folder = camera.ply_reader_device.current_folder_path
+	if old_folder == folder:
+		return
 	UndoManager.add_to_stack(
 		"ply folder cam " + str(camera_num),
 		func():
@@ -716,6 +718,8 @@ func set_ply_file_prefix(prefix):
 
 func _on_ply_file_prefix_line_edit_text_submitted(file_prefix: String) -> void:
 	var old_prefix = camera.ply_reader_device.current_file_name_prefix
+	if old_prefix == file_prefix:
+		return
 	UndoManager.add_to_stack(
 		"ply file prefix cam " + str(camera_num),
 		func():
