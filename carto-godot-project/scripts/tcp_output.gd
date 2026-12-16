@@ -11,7 +11,7 @@ func _process(_delta: float):
 		if camera["camera"].has_new_output_data:
 			should_send = true
 			break
-	combined_point_cloud.clear()
+	combined_point_cloud = PackedByteArray()
 	if should_send:
 		for camera in CameraManager.nodes:
 			combined_point_cloud.append_array(camera["camera"].output_data)
