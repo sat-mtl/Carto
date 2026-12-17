@@ -16,8 +16,11 @@ func _on_log_entry(log_entry):
 	%LogsRichTextLabel.text += LogManager.get_str_from_entry(log_entry)
 
 func _ready() -> void:
+	%BlobTrack3D.initialize_gpu_resources(ComputePipelinesManager.max_blobtrack_points, ComputeShaderUtils.rendering_device)
+	ComputePipelinesManager.blobtrack_node = %BlobTrack3D
+	ComputePipelinesManager.blobtrack_display_node = %Blobtrack3DDisplay
 	CameraManager.carto_node = self
-	CameraManager.point_cloud_container = %PointClouds
+	CameraManager.point_cloud_container = %CalibPointClouds
 	CameraManager.camera_container =  %PointCloudCameras
 	CameraManager.camera_settings_container = %CamerasContainer
 
@@ -26,6 +29,9 @@ func _ready() -> void:
 	NdiManager.front_cam = %FrontCamera
 	NdiManager.side_cam = %SideCamera
 	NdiManager.top_cam = %TopCamera
+
+	OscOutManager.carto_node = self
+	OscOutManager.osc_output_container = %OSCOutputs
 
 	LogManager.new_log_entry.connect(_on_log_entry)
 	# prevent the app from immediately exiting
@@ -102,7 +108,7 @@ func gizmo_select_crop_region():
 func select_crop_region():
 	gizmo_select_node(%CropRegion, false)
 	# current tab goes to crop region
-	%SideBarUI.current_tab = 1
+	%CalibSideBarUI.current_tab = 1
 	%CropRegion.highlight()
 
 func _on_crop_gizmo_select_pressed() -> void:
@@ -256,7 +262,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		gizmo_select_node(node, _add)
 		var nodes = CameraManager.get_node_from_num(node.camera_num)
 		# current tab goes to cameras
-		%SideBarUI.current_tab = 0
+		%CalibSideBarUI.current_tab = 0
 		%CameraScrollContainer.ensure_control_visible(nodes["camera_settings"])
 		nodes["camera_settings"].focus_gizmo_button()
 
@@ -309,6 +315,15 @@ func _on_ndi_delete_requested(ndi_node):
 			update_add_ndi_enable()
 	)
 
+func _on_osc_delete_requested(osc_node):
+	var insert_idx = OscOutManager.get_array_idx_from_num(osc_node.output_num)
+	UndoManager.add_to_stack("remove osc_output " + str(osc_node.output_num),
+		func():
+			OscOutManager.remove_osc_output(osc_node.output_num),
+		func():
+			OscOutManager.add_osc_output(osc_node, insert_idx)
+	)
+
 func _on_add_ndi_out_button_pressed() -> void:
 	var ndi_node = NdiManager.init_ndi_output()
 	if ndi_node == null:
@@ -320,6 +335,17 @@ func _on_add_ndi_out_button_pressed() -> void:
 		func():
 			NdiManager.remove_ndi_output()
 			update_add_ndi_enable()
+	)
+
+func _on_add_osc_out_button_pressed() -> void:
+	var osc_node = OscOutManager.init_osc_output()
+	if osc_node == null:
+		return
+	UndoManager.add_to_stack("add osc_output",
+		func():
+			OscOutManager.add_osc_output(osc_node),
+		func():
+			OscOutManager.remove_osc_output()
 	)
 
 var current_save_path := "":
@@ -383,6 +409,11 @@ func save_savefile(path:String, store_current_path=true):
 			"ip": camera["camera_settings"].get_current_hesai_ip(),
 			"port": camera["camera_settings"].current_hesai_port
 		}
+		var ply_settings := {
+			"folder": camera["camera"].ply_reader_device.current_folder_path,
+			"file_prefix" : camera["camera"].ply_reader_device.current_file_name_prefix,
+			"frame_rate": camera["camera"].ply_reader_device.frame_rate,
+		}
 		var cam_data := {
 			"device_type": camera["camera"].enum_to_device_str(camera["camera"].current_device_type),
 			"name": camera["camera"].camera_name,
@@ -398,9 +429,28 @@ func save_savefile(path:String, store_current_path=true):
 			"displayed": camera["camera"].displayed,
 			"soloed": camera["camera"].soloed,
 			"orbbec_settings": orbbec_settings,
-			"hesai_settings": hesai_settings
+			"hesai_settings": hesai_settings,
+			"ply_settings": ply_settings
 		}
 		save_data["cameras"].append(cam_data)
+	save_data["tracking"] = {
+		# only one blob track right now, maybe more in the future ?
+		"blobtracks": [
+			{
+				"active":ComputePipelinesManager.blobtrack_active,
+				"cluster_dist":%BlobTrack3D.cluster_dist,
+				"min_points":%BlobTrack3D.min_points,
+				"max_blobs":%BlobTrack3D.max_blobs,
+				"max_age":%BlobTrack3D.max_age,
+				"min_hits":%BlobTrack3D.min_hits,
+				"merge_memory_frames":%BlobTrack3D.merge_memory_frames,
+				"smoothing":%BlobTrack3D.smoothing,
+				"point_count_weight":%BlobTrack3D.point_count_weight,
+				"use_point_count":%BlobTrack3D.use_point_count,
+				"max_blob_id":%BlobTrack3D.max_blob_id
+			}
+		]
+	}
 	save_data["network_outputs"] = []
 	for network_output in network_outputs:
 		var net_output_data := {
@@ -409,6 +459,13 @@ func save_savefile(path:String, store_current_path=true):
 			"output_ip" : network_output.output_ip
 		}
 		save_data["network_outputs"].append(net_output_data)
+	save_data["osc_outputs"] = []
+	for osc_out in OscOutManager.nodes:
+		save_data["osc_outputs"].append({
+			"active": osc_out.is_active,
+			"output_port": osc_out.output_port,
+			"output_ip" : osc_out.output_ip
+		})
 	save_data["ndi_outputs"] = []
 	for ndi_out in NdiManager.nodes:
 		save_data["ndi_outputs"].append({
@@ -478,6 +535,8 @@ func load_savefile(path: String, look_for_autosave: bool = true):
 		remove_network_output()
 	while len(NdiManager.nodes) > 0:
 		NdiManager.remove_ndi_output()
+	while len(OscOutManager.nodes) > 0:
+		OscOutManager.remove_osc_output()
 	var viewport_camera_settings = save_data.get("viewport_camera", {})
 	if viewport_camera_settings == {}:
 		viewport_camera_settings["camera_transform"] = save_data.get("viewport_camera_transform", false)
@@ -533,11 +592,34 @@ func load_savefile(path: String, look_for_autosave: bool = true):
 			cam_nodes["camera_settings"].select_orbbec_resolution(cam["orbbec_settings"]["resolution"])
 			cam_nodes["camera_settings"].set_hesai_ip(cam["hesai_settings"].get("ip", "192.168.1.201"))
 			cam_nodes["camera_settings"].set_hesai_port(cam["hesai_settings"].get("port", 2368))
+			if cam.get("ply_settings", false):
+				cam_nodes["camera_settings"].set_ply_framerate(cam["ply_settings"]["frame_rate"])
+				cam_nodes["camera_settings"].set_ply_folder_and_prefix(cam["ply_settings"]["folder"], cam["ply_settings"]["file_prefix"])
 		cam_nodes["camera"].current_device_type = device_type_enum
 		cam_nodes["camera_settings"].start_device()
 		cam_nodes["camera_settings"].active_state = cam.get("active_state", true)
 		cam_nodes["camera"].displayed = cam.get("displayed", true)
 		cam_nodes["camera"].soloed = cam.get("soloed", false)
+
+	var tracking_settings = save_data.get("tracking", null)
+	if tracking_settings:
+		%BlobTrack3D.cluster_dist = tracking_settings["blobtracks"][0]["cluster_dist"]
+		%BlobTrack3D.min_points = tracking_settings["blobtracks"][0]["min_points"]
+		%BlobTrack3D.max_blobs = tracking_settings["blobtracks"][0]["max_blobs"]
+		%BlobTrack3D.max_age = tracking_settings["blobtracks"][0]["max_age"]
+		%BlobTrack3D.min_hits = tracking_settings["blobtracks"][0]["min_hits"]
+		%BlobTrack3D.merge_memory_frames = tracking_settings["blobtracks"][0]["merge_memory_frames"]
+		%BlobTrack3D.smoothing = tracking_settings["blobtracks"][0]["smoothing"]
+		%BlobTrack3D.point_count_weight = tracking_settings["blobtracks"][0]["point_count_weight"]
+		%BlobTrack3D.use_point_count = tracking_settings["blobtracks"][0]["use_point_count"]
+		%BlobTrack3D.max_blob_id = tracking_settings["blobtracks"][0].get("max_blob_id", -1)
+		ComputePipelinesManager.blobtrack_active = tracking_settings["blobtracks"][0]["active"]
+	else:
+		# deactivate blobtracking if it wasn't in the savefile
+		ComputePipelinesManager.blobtrack_active = false
+	# this sets the ui sliders and spinboxes to the right values
+	%BlobTrackUi.blobtrack_node = %BlobTrack3D
+	%Blobtrack3DDisplay.tracking_mode = tracking_mode
 
 	var ndi_outputs = save_data.get("ndi_outputs", [])
 	if ndi_outputs is Dictionary:
@@ -549,6 +631,13 @@ func load_savefile(path: String, look_for_autosave: bool = true):
 			ndi_out_node.current_view = int(ndi_out["current_view"])
 			ndi_out_node.set_ndi_cam_from_current_view()
 			ndi_out_node.toggled = ndi_out["toggled"]
+	var osc_outputs = save_data.get("osc_outputs", [])
+	for osc_out in osc_outputs:
+		var osc_out_node = OscOutManager.init_osc_output()
+		OscOutManager.add_osc_output(osc_out_node)
+		osc_out_node.set_port_and_ip(osc_out["output_port"], osc_out["output_ip"])
+		osc_out_node.is_active = osc_out["active"]
+
 	%CropRegion.transform = SavefileUtils.deserialize_transform(save_data["crop_region"]["transform"])
 	# avoids triggering an undo/redo related transform change
 	%CropRegion.last_transform = %CropRegion.transform
@@ -641,7 +730,19 @@ func _on_camera_view_menu_id_pressed(id: int) -> void:
 		6:
 			%FreeCamera.set_to_orthographic(%ManipulatorGizmo.axes.Y, true)
 
-
 func _on_ui_scaling_spin_box_value_changed(value: float) -> void:
 	scale_ui(value)
 	user_settings["ui_scaling"] = value
+
+var tracking_mode = false
+
+func _on_tracking_mode_button_toggled(toggled_on: bool) -> void:
+	%CalibSideBarUI.visible = not toggled_on
+	%TrackingSideBarUI.visible = toggled_on
+	CameraManager.set_tracking_mode(toggled_on)
+	%Blobtrack3DDisplay.tracking_mode = toggled_on
+	tracking_mode = toggled_on
+	if toggled_on:
+		# un-gizmo-select everything when in tracking mode
+		clear_gizmo_selection()
+	%CropRegionContainer.visible = not toggled_on and %CropRegion.filter_active
