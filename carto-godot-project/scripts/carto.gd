@@ -52,7 +52,6 @@ func _ready() -> void:
 
 	user_settings = JSON.parse_string(user_settings_string)
 	var window_settings = user_settings.get("window_settings", {})
-	print(window_settings)
 	# persistent window location code adapted from https://docs.godotengine.org/en/stable/tutorials/ui/creating_applications.html
 	if not Engine.is_embedded_in_editor():
 		var window_screen = window_settings.get("screen", -1)
@@ -78,7 +77,6 @@ func _ready() -> void:
 		load_savefile(args[0], false)
 
 func store_window_location():
-	print(get_window().mode)
 	SavefileUtils.serialize_vec3(%FreeCameraPivot.global_position)
 	var window_conf := {
 		"screen" : get_window().current_screen,
