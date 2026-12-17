@@ -4,6 +4,7 @@ var camera_scene := preload("res://scripts/camera.gd")
 var camera_setting_scene := preload("res://scenes/ui_components/camera_settings.tscn")
 var point_cloud_scene := preload("res://scenes/point_cloud.tscn")
 var gizmo
+const max_cam_num := 100
 
 ## main carto node. Used to connect signals. Could be eliminated with a bit
 ## more signals and indirection but not sure its worth it.
@@ -13,6 +14,17 @@ var carto_node
 var camera_container
 var camera_settings_container
 var point_cloud_container
+
+func set_tracking_mode(tracking_mode:bool):
+	for cam in nodes:
+		cam["point_cloud"].set_tracking_mode(tracking_mode)
+
+func get_all_devices_gpu_idx() -> PackedInt32Array:
+	var device_nums := PackedInt32Array()
+	for cam in nodes:
+		# the index on the gpu is the device number -1.
+		device_nums.append(cam["camera"].device_num - 1)
+	return device_nums
 
 func get_num_from_node(node):
 	return node["camera_settings"].camera_num
@@ -37,7 +49,7 @@ var num_cameras: int:
 # We need to keep this FileAccess alive so that the tmp file exists as long
 # as the program runs.
 var hesai_pandar_p40_correction_tmp_file:FileAccess
-
+var done = false
 func _init() -> void:
 	orbbec_devices.refresh_device_list()
 	# when the exe is exported, the csv correction files in res://device_configurations
@@ -49,6 +61,14 @@ func _init() -> void:
 	# need to flush or else the file will be empty.
 	hesai_pandar_p40_correction_tmp_file.flush()
 
+## resets the camera manager to the initial state. helpful when loading savefiles
+func reset():
+	while num_cameras > 0:
+		remove_camera()
+	transform_changes_to_stack = Array()
+	group_edit_linger_countdown = 0
+	soloed_devices = []
+
 var transform_changes_to_stack: Array
 
 ## manages undo-redo for grouped camera transforms
@@ -56,6 +76,12 @@ func stack_group_transform(old_transform, new_transform, camera_node):
 	transform_changes_to_stack.append(old_transform)
 	transform_changes_to_stack.append(new_transform)
 	transform_changes_to_stack.append(camera_node)
+
+func get_total_max_points():
+	var total := 0
+	for cam in nodes:
+		total += cam["camera"].get_total_max_points()
+	return total
 
 func _process(_delta: float) -> void:
 	group_edit_linger_countdown = max(group_edit_linger_countdown-1, 0)
@@ -80,6 +106,21 @@ func _process(_delta: float) -> void:
 			false,
 			UndoRedo.MERGE_ENDS)
 		transform_changes_to_stack = []
+
+var soloed_devices := []
+func update_solo(state, device_num):
+	var device_idx_in_soloed_device := soloed_devices.find(device_num)
+	if state and device_idx_in_soloed_device == -1:
+		soloed_devices.append(device_num)
+	elif not state and device_idx_in_soloed_device != -1:
+		soloed_devices.remove_at(device_idx_in_soloed_device)
+	# tell all the camerasd
+	for cam in nodes:
+		cam["point_cloud"].update_display_state(soloed_devices)
+
+func update_point_visibility(device_num):
+	var cam = get_node_from_num(device_num)
+	cam["point_cloud"].update_display_state(soloed_devices)
 
 func initialize_camera_nodes():
 	var cam_idx = get_lowest_available_id()
@@ -124,6 +165,9 @@ func remove_camera(camera_num=null):
 		camera_num = nodes[-1]["camera_settings"].camera_num
 
 	var camera_nodes = get_node_from_num(camera_num)
+	update_solo(false, camera_num)
+	for cam in nodes:
+		update_point_visibility(cam["camera"].device_num)
 
 	# clear the gizmo selection to make sure there is no selected nodes that are not in the tree.
 	carto_node.clear_gizmo_selection()
@@ -148,8 +192,13 @@ func add_camera(camera_nodes, idx=null):
 	add_to_ui(camera_nodes, idx)
 	add(camera_nodes, idx)
 	# tries to restart the camera if the add_camera was called from a redo.
-	camera_nodes["camera_settings"].select_orbbec_ip(camera_nodes["camera_settings"].get_current_orbbec_ip())
+	camera_nodes["camera_settings"].start_device()
 	update_orbbec_ip_lists()
+	update_solo(camera_nodes["camera"].soloed, camera_nodes["camera"].device_num)
+	for cam in nodes:
+		update_point_visibility(cam["camera"].device_num)
+	ComputePipelinesManager.reallocate_filtered_points_buffer()
+
 
 func request_redraw():
 	for cam in nodes:
