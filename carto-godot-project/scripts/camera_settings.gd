@@ -6,7 +6,7 @@ var camera_num: int:
 		%CameraNum.text = str(num)
 
 var orbbec_devices: OrbbecDevices
-var camera
+var camera: Device
 
 # still necessary for transform changes.
 var point_cloud
@@ -32,12 +32,48 @@ var active_state := true:
 		camera.active = active_state
 		%ActiveSwitch.set_pressed_no_signal(state)
 
+static var eye_open_texture := preload("res://assets/eye_open.svg")
+static var eye_closed_texture := preload("res://assets/eye_closed.svg")
+
+func set_display_button_no_signal(state):
+	%DisplayButton.set_pressed_no_signal(state)
+	if state:
+		%DisplayButton.icon = eye_open_texture
+	else:
+		%DisplayButton.icon = eye_closed_texture
+
+var target_texture := preload("res://assets/target.svg").duplicate()
+
+func set_solo_button_no_signal(state):
+	%SoloButton.set_pressed_no_signal(state)
+	if state:
+		%SoloButton.icon.color_map = {Color(0,0,0): Color(1,0,0)}
+	else:
+		%SoloButton.icon.color_map = {Color(0,0,0): Color(1,1,1)}
+
+var displayed := true:
+	set(state):
+		displayed = state
+		set_display_button_no_signal(state)
+
+func _on_displayed_change(state):
+	set_display_button_no_signal(state)
+
+var soloed := false:
+	set(state):
+		soloed = state
+		set_solo_button_no_signal(state)
+
+func _on_soloed_changed(state):
+	set_solo_button_no_signal(state)
+
 var stylebox = preload("res://themes/camera_settings_panel_stylebox.stylebox").duplicate()
 
 var highlight_stylebox = preload("res://themes/camera_settings_panel_stylebox.stylebox").duplicate()
 
 func _ready() -> void:
 	%GizmoSelectButton.icon = gizmo_icon
+	%SoloButton.icon = target_texture
 	%ColorPickerButton.color = color
 	highlight_stylebox.bg_color = Color(1,1,1,0)
 	# calls the set function of the color because if the color was set before ready,
@@ -55,37 +91,35 @@ func _ready() -> void:
 	%BackgroundPanelContainer.add_theme_stylebox_override("panel", stylebox)
 	update_controls_for_device()
 
+func set_interactible(node, interactible: bool):
+	if "editable" in node:
+		node.editable = interactible
+	if "disabled" in node:
+		node.disabled = not interactible
+
+func get_nodes_to_disable():
+	var to_disable = get_tree().get_nodes_in_group("disable_when_connecting")
+	return to_disable.filter(func(node): return is_ancestor_of(node))
+
 func _on_pointcloud_connecting():
-	%OrbbecIPOptionButton.disabled = true
-	%OrbbecFPSOptionButton.disabled = true
-	%OrbbecResolutionOptionButton.disabled = true
-	%HesaiIPLineEdit.editable = false
-	%HesaiPortSpinBox.editable = false
-	%DeviceOptionButton.disabled = true
-	%ActiveSwitch.disabled = true
-	%ConnectButton.disabled = true
-	%DeviceOptionButton.disabled = true
+	var to_disable = get_nodes_to_disable()
+	for node in to_disable:
+		set_interactible(node, false)
 
 func _on_pointcloud_end_connecting():
-	%OrbbecIPOptionButton.disabled = false
-	%OrbbecFPSOptionButton.disabled = false
-	%OrbbecResolutionOptionButton.disabled = false
-	%HesaiIPLineEdit.editable = true
-	%HesaiPortSpinBox.editable = true
-	%DeviceOptionButton.disabled = false
-	%ActiveSwitch.disabled = false
-	%ConnectButton.disabled = false
-	%DeviceOptionButton.disabled = false
+	var to_enable = get_nodes_to_disable()
+	for node in to_enable:
+		set_interactible(node, true)
 
 func _on_timer_timeout() -> void:
 	if camera.connecting:
 		# animation la plus boboche du monde
-		if %FPSLabel.text == "Connecting !":
-			%FPSLabel.text = "Connecting !!"
-		elif %FPSLabel.text == "Connecting !!":
-			%FPSLabel.text = "Connecting !!!"
+		if %FPSLabel.text == "{0} !".format([camera.wait_message]):
+			%FPSLabel.text = "{0} !!".format([camera.wait_message])
+		elif %FPSLabel.text == "{0} !!".format([camera.wait_message]):
+			%FPSLabel.text = "{0} !!!".format([camera.wait_message])
 		else:
-			%FPSLabel.text = "Connecting !"
+			%FPSLabel.text = "{0} !".format([camera.wait_message])
 		%FPSLabel.add_theme_color_override("font_color", fps_gradient.sample(0.5))
 	else:
 		var target_fps := 0.0
@@ -97,6 +131,8 @@ func _on_timer_timeout() -> void:
 			# (the sdk resorts to calculating the delta between a frame's first and last UDP
 			# packet)
 			target_fps = 20.0
+		elif camera.current_device_type == camera.device_types.PLY_READER:
+			target_fps = camera.ply_reader_device.frame_rate
 		%FPSLabel.text = "%.1f/%s FPS" % [camera.current_fps, int(target_fps)]
 		%FPSLabel.add_theme_color_override("font_color", fps_gradient.sample(camera.current_fps/target_fps))
 
@@ -215,7 +251,6 @@ func select_orbbec_fps(fps: String):
 func select_orbbec_resolution(resolution: String):
 	var idx = find_index_of_item(resolution, %OrbbecResolutionOptionButton)
 	if idx == -1:
-		print(resolution, " not found")
 		ToastManager.show_toast(camera.camera_name + " : " + resolution + " not found", "warning")
 	else:
 		%OrbbecResolutionOptionButton.select(idx)
@@ -225,7 +260,8 @@ func select_device_type(device_type):
 	var device_str :String = camera.enum_to_device_str(device_type)
 	var idx = find_index_of_item(device_str, %DeviceOptionButton)
 	if idx == -1:
-		print(device_str, " not found")
+		ToastManager.show_toast(device_str + "not found", "warning")
+
 	else:
 		%DeviceOptionButton.select(idx)
 		current_device_type_idx = idx
@@ -378,6 +414,11 @@ var color: Color:
 		%ColorPickerButton.color = color
 		set_ui_elements_colors(color)
 
+var point_size: float = 1.0:
+	set(pt_size):
+		point_size = pt_size
+		%PointSizeSlider.set_value_no_signal(point_size)
+
 func set_color(col, stack_undo=true):
 	var color_setter = func(colo):
 		self.camera.color = colo
@@ -397,11 +438,15 @@ func set_color(col, stack_undo=true):
 func _on_color_change(col):
 	self.color = col
 
+func _on_point_size_change(pt_size):
+	self.point_size = pt_size
+
 func _process(_delta):
 	# update the rotation pivot radio buttons. The other alternative would be to make
 	# the point cloud aware of the calibration options but I don't want to
 	# do that.
 	set_centroid_toggle(camera.centroid_toggled)
+
 
 # all the functions touching the camera's transform are implicitly
 # undo-redo-able because the point cloud itself manages changes to its transform
@@ -500,12 +545,16 @@ func _on_gizmo_select_button_mouse_exited() -> void:
 
 func update_controls_for_device():
 	%FPSLabel.visible = true
+	%ConnectButton.visible = true
 	%OrbbecFPSLine.visible = false
 	%OrbbecIPLine.visible = false
 	%OrbbecResolutionLine.visible = false
 	%HesaiIPLine.visible = false
 	%HesaiWebUILine.visible = false
 	%HesaiPortLine.visible = false
+	%PLYFilePrefixLine.visible = false
+	%PLYFolderLine.visible = false
+	%PLYFrameRateLine.visible = false
 	match get_current_device_type():
 		camera.device_types.ORBBEC:
 			%OrbbecFPSLine.visible = true
@@ -515,9 +564,15 @@ func update_controls_for_device():
 			%HesaiIPLine.visible = true
 			%HesaiPortLine.visible = true
 			%HesaiWebUILine.visible = true
+		camera.device_types.PLY_READER:
+			%PLYFilePrefixLine.visible = true
+			%PLYFolderLine.visible = true
+			%PLYFrameRateLine.visible = true
+			%ConnectButton.visible = false
 		_:
 			# debug case
 			%FPSLabel.visible = false
+			%ConnectButton.visible = false
 
 ## this functions decides wether or not a device should be autostarted
 func auto_start_device():
@@ -590,3 +645,94 @@ func _on_hesai_port_spin_box_value_changed(port: float) -> void:
 			set_hesai_port(last_port)
 			start_device()
 	)
+
+func _on_point_size_slider_value_changed(value: float) -> void:
+	UndoManager.add_property_change_to_stack(
+		"set_point_size cam " + str(camera_num),
+		value,
+		point_size,
+		func(val): camera.point_size = val,
+		func(val): %PointSizeSlider.set_value_no_signal(val)
+	)
+
+func _on_display_button_toggled(toggled_on: bool) -> void:
+	UndoManager.add_to_stack(
+		"display cam " + str(camera_num),
+		func():
+			camera.displayed = toggled_on,
+		func():
+			camera.displayed = !toggled_on
+	)
+
+func _on_solo_button_toggled(toggled_on: bool) -> void:
+	UndoManager.add_to_stack(
+		"display cam " + str(camera_num),
+		func():
+			camera.soloed = toggled_on,
+		func():
+			camera.soloed = !toggled_on
+	)
+
+func _on_ply_folder_select_dialog_dir_selected(dir: String) -> void:
+	_on_ply_folder_line_edit_text_submitted(dir)
+
+func set_ply_framerate(val):
+	%PLYFrameRateSpinBox.set_value_no_signal(val)
+	camera.ply_reader_device.frame_rate = val
+
+func _on_ply_frame_rate_spin_box_value_changed(value: float) -> void:
+	var old_val = camera.ply_reader_device.frame_rate
+	UndoManager.add_property_change_to_stack(
+		"ply frame rate cam " + str(camera_num),
+		value,
+		old_val,
+		func(val): camera.ply_reader_device.frame_rate = val,
+		func(val): %PLYFrameRateSpinBox.set_value_no_signal(val)
+	)
+	camera.ply_reader_device.frame_rate = value
+
+func set_ply_folder(folder):
+	%PLYFolderLineEdit.text = folder
+	camera.ply_reader_set_folder(folder)
+
+func _on_ply_folder_line_edit_text_submitted(folder: String) -> void:
+	var old_folder = camera.ply_reader_device.current_folder_path
+	if old_folder == folder:
+		return
+	UndoManager.add_to_stack(
+		"ply folder cam " + str(camera_num),
+		func():
+			set_ply_folder(folder),
+		func():
+			set_ply_folder(old_folder)
+	)
+# use for save loads or forcibly changing both at once.
+func set_ply_folder_and_prefix(folder, prefix):
+	%PLYFolderLineEdit.text = folder
+	%PLYFilePrefixLineEdit.text = prefix
+	camera.ply_reader_device.read_folder(folder,prefix)
+
+func set_ply_file_prefix(prefix):
+	%PLYFilePrefixLineEdit.text = prefix
+	camera.ply_reader_set_prefix(prefix)
+
+func _on_ply_file_prefix_line_edit_text_submitted(file_prefix: String) -> void:
+	var old_prefix = camera.ply_reader_device.current_file_name_prefix
+	if old_prefix == file_prefix:
+		return
+	UndoManager.add_to_stack(
+		"ply file prefix cam " + str(camera_num),
+		func():
+			set_ply_file_prefix(file_prefix),
+		func():
+			set_ply_file_prefix(old_prefix)
+	)
+
+func _on_ply_folder_button_pressed() -> void:
+	%PLYFolderSelectDialog.popup()
+
+func _on_ply_folder_line_edit_focus_exited() -> void:
+	_on_ply_folder_line_edit_text_submitted(%PLYFolderLineEdit.text)
+
+func _on_ply_file_prefix_line_edit_focus_exited() -> void:
+	_on_ply_file_prefix_line_edit_text_submitted(%PLYFilePrefixLineEdit.text)

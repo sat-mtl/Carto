@@ -96,6 +96,23 @@ func set_centroid_pivot_position(cent:Vector3, old_centroid:Vector3):
 			_set_centroid_position(old_pos)
 			centroid = old_centroid)
 
+var displayed: bool = true
+
+func update_display_state(soloed_devices:Array):
+	## determines if the points should be displayed depending on the array
+	## of cameras which are currently soloed and the current display state
+	## of this camera.
+	if len(soloed_devices) > 0:
+		if soloed_devices.find(camera_num) > -1:
+			%MultiMeshInstance3D.visible = displayed
+		else:
+			%MultiMeshInstance3D.visible = false
+	else:
+		%MultiMeshInstance3D.visible = displayed
+
+func _on_displayed_change(state):
+	displayed = state
+
 var highlight_color:Color
 var color: Color:
 	set(col):
@@ -108,6 +125,14 @@ var color: Color:
 
 func _on_color_change(changed_color):
 	color = changed_color
+
+var point_size: float:
+	set(pt_size):
+		point_size = pt_size
+		material.point_size = pt_size
+
+func _on_point_size_change(pt_size):
+	self.point_size = pt_size
 
 func _on_centroid_change(cent, toggled_on, undoable):
 	toggle_centroid(cent, toggled_on, undoable)
@@ -197,6 +222,13 @@ func _process(_delta):
 var gizmo_selected := false:
 	set(selected):
 		camera.gizmo_selected = selected
+
+func set_tracking_mode(tracking_mode:bool):
+	%CameraSprite3D.visible = not tracking_mode
+	if tracking_mode:
+		%CameraSpriteStaticBody3D.process_mode = Node.PROCESS_MODE_DISABLED
+	else:
+		%CameraSpriteStaticBody3D.process_mode = Node.PROCESS_MODE_INHERIT
 
 func highlight():
 	material.albedo_color = highlight_color
